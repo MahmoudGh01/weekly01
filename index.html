@@ -4,10 +4,17 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>weekly01</title>
+    <title>Three.js Robot Demo</title>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <canvas id="webgl-canvas"></canvas>
+      <div id="ui">
+        <h1>Robot Showroom</h1>
+        <p>Move mouse to interact with lighting. Click to play animations.</p>
+        <button id="cta-button">Play Animation</button>
+      </div>
+    </div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
