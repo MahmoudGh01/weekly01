@@ -1,343 +1,242 @@
+// Three.js primitives and render quality helpers.
 import {
-  PerspectiveCamera,
   Scene,
   WebGLRenderer,
-  Color,
-  DirectionalLight,
-  AmbientLight,
-  Group,
-  Clock,
+  MathUtils,
+  SRGBColorSpace,
+  ACESFilmicToneMapping,
   PCFSoftShadowMap,
-  EquirectangularReflectionMapping,
-  DirectionalLightHelper,
-  GridHelper,
-  AxesHelper,
-  CylinderGeometry,
-  MeshStandardMaterial,
-  Mesh,
-  TorusGeometry,
-  AnimationMixer,
-  LoopOnce
 } from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { Vector2 } from 'three';
-import { gsap } from 'gsap';
+// Lightweight UI controls panel for live tweaking.
 import GUI from 'lil-gui';
+// Performance panel (FPS, frame time).
 import Stats from 'stats.js';
-import resources from './Resources';
 
-const CONFIG = {
-  light: {
-    backgroundColor: 0x1a1a2e,
-    envmapIntensity: 1,
-    lightIntensity: 2.5
-  },
-  dark: {
-    backgroundColor: 0x050510,
-    envmapIntensity: 0.2,
-    lightIntensity: 0.5
-  }
-};
+// Shared runtime state container (template-style store).
+import store from './store';
+// Camera class abstraction.
+import Camera from './Camera';
+// Scene/content module (robot, shader mesh, lighting, interactions).
+import Stage from './Stage';
+// Post-processing module (composer + bloom).
+import Postprocessing from './Postprocessing';
 
 export default class App {
+  // Renderer instance that draws WebGL frames.
   #gl;
+  // Perspective camera used by the scene.
   #camera;
+  // Root Three.js scene graph.
   #scene;
+  // Runtime performance monitor.
   #stats;
-  #clock;
-  #parentGroup;
-  #lights;
-  #composer;
-  #bloomPass;
-  #helpers;
+  // Debug controls panel.
   #gui;
-  #mixer;
-  #animations;
-  #currentAction;
-  #ringMat;
-  #version;
-  #mouse;
+  // Encapsulated scene content and logic.
+  #stage;
+  // Encapsulated post-processing chain.
+  #postprocessing;
 
   constructor() {
-    this.#parentGroup = new Group();
-    this.#lights = {
-      ambient: null,
-      directional: null,
-    };
-    this.#helpers = [];
-    this.#animations = {};
-    this.#version = 'light';
-    this.#mouse = new Vector2();
-
+    // Kick off application initialization immediately.
     this.#init();
   }
 
-  #init() {
+  async #init() {
+    // Load textures, model, and HDR map before scene setup.
+    await store.resouces.load();
+
+    // Find the canvas where WebGL should render.
     const canvas = document.querySelector('#webgl-canvas');
-    if(!canvas) return;
+    // Safeguard in case the expected DOM element is missing.
+    if (!canvas) return;
 
     // RENDERER
+    // Configure anti-aliasing and request high-performance GPU mode.
     this.#gl = new WebGLRenderer({
       canvas,
       antialias: true,
       alpha: false,
+      powerPreference: 'high-performance',
     });
+    // Enable soft shadow maps globally.
     this.#gl.shadowMap.enabled = true;
     this.#gl.shadowMap.type = PCFSoftShadowMap;
-    this.#gl.setSize(window.innerWidth, window.innerHeight);
-    this.#gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // Output in sRGB for correct display color conversion.
+    this.#gl.outputColorSpace = SRGBColorSpace;
+    // Filmic tone mapping for HDR-like highlight rolloff.
+    this.#gl.toneMapping = ACESFilmicToneMapping;
+    // Slight exposure boost for the chosen lighting setup.
+    this.#gl.toneMappingExposure = 1.15;
 
     // CAMERA
+    // Initial camera aspect ratio based on current viewport.
     const aspect = window.innerWidth / window.innerHeight;
-    this.#camera = new PerspectiveCamera(45, aspect, 0.1, 100);
-    this.#camera.position.set(0, 3, 10);
+    // FOV 45, near 0.1, far 100.
+    this.#camera = new Camera(45, aspect, 0.1, 100);
+    // Place camera at a medium distance with slight top-down angle.
+    this.#camera.position.set(0, 2.8, 9.2);
 
     // SCENE
     this.#scene = new Scene();
-    this.#scene.background = new Color(CONFIG.light.backgroundColor);
 
-    // CONTROLS
-    const controls = new OrbitControls(this.#camera, this.#gl.domElement);
-    controls.enableDamping = true;
-    controls.target.set(0, 1.5, 0);
-
-    // POST-PROCESSING
-    const renderScene = new RenderPass(this.#scene, this.#camera);
-    this.#bloomPass = new UnrealBloomPass(
-      new Vector2(window.innerWidth, window.innerHeight),
-      0.5, 0.4, 0.85
-    );
-    this.#composer = new EffectComposer(this.#gl);
-    this.#composer.addPass(renderScene);
-    this.#composer.addPass(this.#bloomPass);
-
-    // CLOCK
-    this.#clock = new Clock();
+    // STORE
+    // Expose core runtime references to all modules.
+    store.gl = this.#gl;
+    store.scene = this.#scene;
+    store.camera = this.#camera;
 
     // STATS
     this.#stats = new Stats();
+    // Attach the FPS panel to the page.
     document.body.appendChild(this.#stats.dom);
 
     // GUI
     this.#gui = new GUI({ title: 'Scene Controls' });
 
-    // LOAD RESOURCES
-    this.#load();
-  }
-
-  async #load() {
-    await resources.load();
-
+    // POSTPROCESSING
+    this.#postprocessing = new Postprocessing();
+    // SCENE CONTENT
     this.#initScene();
-    this.#initLights();
+
+    // Ensure renderer/camera/composer dimensions match viewport.
     this.#initGUI();
-    this.#initEvents();
+    this.#resize();
+
+    // ANIMATE
+    // Start render loop and install window listeners.
     this.#animate();
+    this.#initEvents();
   }
 
   #initScene() {
-    const robotData = resources.get('robot');
-    const robot = robotData.scene;
-    
-    robot.traverse((child) => {
-      if (child.isMesh) {
-        child.castShadow = true;
-        child.receiveShadow = true;
-        if (child.material) child.material.envMapIntensity = 1.2;
-      }
+    // Create stage with dependencies it needs.
+    const stage = new Stage({
+      scene: this.#scene,
+      camera: this.#camera,
+      postprocessing: this.#postprocessing,
     });
 
-    this.#mixer = new AnimationMixer(robot);
-    robotData.animations.forEach((clip) => {
-      this.#animations[clip.name] = this.#mixer.clipAction(clip);
-    });
-
-    if (this.#animations['Idle']) {
-      this.#currentAction = this.#animations['Idle'];
-      this.#currentAction.play();
-    }
-
-    this.#parentGroup.add(robot);
-
-    // Ground
-    const groundGeo = new CylinderGeometry(5, 5, 0.5, 64);
-    const groundMat = new MeshStandardMaterial({ color: 0x222222, roughness: 0.1, metalness: 0.5 });
-    const ground = new Mesh(groundGeo, groundMat);
-    ground.position.y = -0.25;
-    ground.receiveShadow = true;
-    this.#scene.add(ground);
-
-    // Ring
-    const ringGeo = new TorusGeometry(5, 0.05, 16, 100);
-    this.#ringMat = new MeshStandardMaterial({ color: 0xff4081, emissive: 0xff4081, emissiveIntensity: 2 });
-    const ring = new Mesh(ringGeo, this.#ringMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.name = 'ring';
-    this.#scene.add(ring);
-
-    this.#scene.add(this.#parentGroup);
-  }
-
-  #initLights() {
-    const envmap = resources.get('envmap');
-    envmap.mapping = EquirectangularReflectionMapping;
-    this.#scene.environment = envmap;
-
-    const dirLight = new DirectionalLight(0xffffff, CONFIG.light.lightIntensity);
-    dirLight.position.set(5, 5, 5);
-    dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 2048;
-    dirLight.shadow.mapSize.height = 2048;
-    dirLight.shadow.camera.near = 0.5;
-    dirLight.shadow.camera.far = 15;
-    const d = 5;
-    dirLight.shadow.camera.left = -d;
-    dirLight.shadow.camera.right = d;
-    dirLight.shadow.camera.top = d;
-    dirLight.shadow.camera.bottom = -d;
-    dirLight.shadow.bias = -0.0001;
-    this.#scene.add(dirLight);
-    this.#lights.directional = dirLight;
-
-    const al = new AmbientLight(0xffffff, 0.2);
-    this.#scene.add(al);
-    this.#lights.ambient = al;
-
-    // Helpers
-    const dirLightHelper = new DirectionalLightHelper(dirLight, 1);
-    const gridHelper = new GridHelper(10, 10, 0xffffff, 0x555555);
-    const axesHelper = new AxesHelper(3);
-    
-    this.#helpers.push(dirLightHelper, gridHelper, axesHelper);
-    this.#helpers.forEach(h => {
-      h.visible = false;
-      this.#scene.add(h);
-    });
+    // Build meshes/lights/controls and store the instance.
+    stage.init();
+    this.#stage = stage;
   }
 
   #initGUI() {
+    // Tunable values exposed in debug UI.
     const params = {
-      bloomStrength: 0.5,
-      helpersVisible: false,
-      ringColor: '#ff4081'
+      bloomStrength: this.#postprocessing.bloom.strength,
+      ringColor: '#58b6ff',
+      exposure: this.#gl.toneMappingExposure,
     };
 
-    this.#gui.add(params, 'bloomStrength', 0, 2).onChange(v => this.#bloomPass.strength = v);
-    this.#gui.addColor(params, 'ringColor').onChange(v => {
-      this.#ringMat.color.set(v);
-      this.#ringMat.emissive.set(v);
-    });
-    this.#gui.add(params, 'helpersVisible').name('Show Helpers').onChange(v => {
-      this.#helpers.forEach(h => h.visible = v);
-    });
-  }
-
-  changeVersion() {
-    this.#version = this.#version === 'light' ? 'dark' : 'light';
-    const duration = 1;
-
-    gsap.to(this.#lights.directional, {
-      duration,
-      intensity: CONFIG[this.#version].lightIntensity,
-    });
-    gsap.to(this.#scene, {
-      duration,
-      environmentIntensity: CONFIG[this.#version].envmapIntensity,
+    // Bloom strength slider.
+    this.#gui.add(params, 'bloomStrength', 0, 1, 0.01).onChange((v) => {
+      this.#postprocessing.bloom.strength = v;
     });
 
-    const newColor = new Color(CONFIG[this.#version].backgroundColor);
-    gsap.to(this.#scene.background, {
-      duration,
-      r: newColor.r,
-      g: newColor.g,
-      b: newColor.b,
+    // Ring base/emissive color picker.
+    this.#gui.addColor(params, 'ringColor').onChange((v) => {
+      this.#stage.ringMaterial.color.set(v);
+      this.#stage.ringMaterial.emissive.set(v);
+    });
+
+    // Tone mapping exposure slider.
+    this.#gui.add(params, 'exposure', 0.6, 1.8, 0.01).onChange((v) => {
+      this.#gl.toneMappingExposure = v;
     });
   }
 
   animateRobot() {
-    if (!this.#mixer) return;
-    
-    const animNames = Object.keys(this.#animations).filter(n => n !== 'Idle');
-    if (animNames.length === 0) return;
-    
-    const randomAnim = animNames[Math.floor(Math.random() * animNames.length)];
-    const nextAction = this.#animations[randomAnim];
-    
-    if (this.#currentAction) {
-      this.#currentAction.fadeOut(0.5);
-    }
-    
-    nextAction.reset().fadeIn(0.5).play();
-    nextAction.clampWhenFinished = true;
-    nextAction.loop = LoopOnce;
-    this.#currentAction = nextAction;
-    
-    gsap.to(this.#ringMat.emissive, {
-      r: Math.random(),
-      g: Math.random(),
-      b: Math.random(),
-      duration: 0.5,
-      yoyo: true,
-      repeat: 3
-    });
+    // Public API: request one robot animation burst.
+    this.#stage.animateRobot();
+  }
 
-    this.#mixer.addEventListener('finished', (e) => {
-      if (e.action === nextAction && this.#animations['Idle']) {
-        nextAction.fadeOut(0.5);
-        this.#animations['Idle'].reset().fadeIn(0.5).play();
-        this.#currentAction = this.#animations['Idle'];
-      }
-    });
+  changeVersion() {
+    // Public API: toggle scene color/lighting mood.
+    this.#stage.toggleVersion();
+  }
+
+  onMouseMove(v) {
+    // Public API: update mouse static coordinates in store space.
+    store.mouse.onMouseMove(v);
+  }
+
+  onWheel(state) {
+    // Public API: update template-style scroll accumulator.
+    store.helpers.scroll.static += state.delta[1];
+    // Forward wheel info to stage-specific interaction logic.
+    this.#stage.onWheel(state);
+  }
+
+  onClick() {
+    // Public API: run stage raycast click handler.
+    this.#stage.onClick();
   }
 
   #resize = () => {
+    // Current viewport dimensions.
     const w = window.innerWidth;
     const h = window.innerHeight;
 
+    // Persist size values in store for cross-module access.
+    store.size.width = w;
+    store.size.height = h;
+
+    // Clamp DPR to balance visual sharpness and performance.
+    const dpr = MathUtils.clamp(window.devicePixelRatio, 1, 2);
+    // Update renderer pixel ratio.
+    this.#gl.setPixelRatio(dpr);
+    store.size.dpr = dpr;
+
+    // Resize renderer output surface.
     this.#gl.setSize(w, h);
-    this.#composer.setSize(w, h);
-    this.#camera.aspect = w / h;
-    this.#camera.updateProjectionMatrix();
-  };
 
-  #onMouseMove = (event) => {
-    this.#mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
-    this.#mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
-
-    if(this.#lights.directional) {
-      gsap.to(this.#lights.directional.position, {
-        x: 5 + this.#mouse.x * 3,
-        z: 5 + this.#mouse.y * 3,
-        duration: 1
-      });
-    }
+    // Keep post-processing internal render targets synced.
+    if (this.#postprocessing) this.#postprocessing.setSize(w, h);
+    // Keep camera projection matrix synced.
+    if (this.#camera) this.#camera.resize(w, h);
   };
 
   #initEvents() {
+    // React to viewport changes.
     window.addEventListener('resize', this.#resize);
-    window.addEventListener('mousemove', this.#onMouseMove);
   }
 
   #animate() {
+    // Mark frame start in performance panel.
     this.#stats.begin();
 
-    const delta = this.#clock.getDelta();
+    // Update elapsed time and delta values.
+    store.time.update();
 
-    if (this.#mixer) {
-      this.#mixer.update(delta);
-    }
+    // TEMPLATE-STYLE SMOOTH SCROLL
+    // Save previous smooth value for delta computation.
+    const prevScroll = store.helpers.scroll.smooth;
+    // Exponential smoothing of raw scroll input.
+    store.helpers.scroll.smooth = MathUtils.lerp(
+      store.helpers.scroll.static,
+      store.helpers.scroll.smooth,
+      0.9,
+    );
+    // Smooth scroll velocity-like value.
+    store.helpers.scroll.smoothDelta = store.helpers.scroll.smooth - prevScroll;
+    // Mirror into shared uniform-like store value.
+    store.uniforms.smoothDelta.value = store.helpers.scroll.smoothDelta;
 
-    const ring = this.#scene.getObjectByName('ring');
-    if (ring) {
-      ring.rotation.z += delta * 0.5;
-    }
+    // Smooth mouse movement interpolation.
+    store.mouse.update();
 
-    this.#composer.render();
+    // Update stage interactions and visual state.
+    this.#stage.onMouseMove();
+    this.#stage.update();
+
+    // Render full post-processed frame.
+    this.#postprocessing.render();
+    // Mark frame end in performance panel.
     this.#stats.end();
 
+    // Continue render loop.
     window.requestAnimationFrame(this.#animate.bind(this));
   }
 }

@@ -1,53 +1,80 @@
-# Three.js Robot Demo
+# Robot Stage - Technical Notes
 
-A standalone 3D web application showcasing an animated robot model with interactive lighting, post-processing, and GUI controls. Built using an object-oriented architecture to manage rendering, scenes, and resource loading cleanly.
+This project is a compact 3D scene built with Three.js, inspired by the assignment template architecture (`App` class + `Resources` loader + render loop + optional post-processing).
 
-## 🌟 Features
+## Architecture alignment with `assignmenttemplate`
 
-- **3D Model Loading & Animation**: Uses `GLTFLoader` and `AnimationMixer` to load the robot model and trigger random skeletal animations on click.
-- **Environment Mapping & HDR**: Utilizes `RGBELoader` to load high dynamic range (HDR) textures for realistic reflections and lighting.
-- **Lighting & Shadows**: Implements dynamic `DirectionalLight` with soft shadows (`PCFSoftShadowMap`) and `AmbientLight` for a grounded aesthetic.
-- **Post-Processing**: Uses `EffectComposer` with `UnrealBloomPass` to give emissive materials (like the base ring) a glowing effect.
-- **Interactions & GSAP Animations**: 
-  - Mouse movement dynamically influences the light position using `gsap`.
-  - CTA button animates the glowing ring and plays random model animations.
-  - Theme switching transitions (smoothly animating background colors and environment intensity).
-- **Debug & Controls**: Integrates `lil-gui` for real-time adjustments (Bloom strength, ring colors, and helper visibility) and `stats.js` for monitoring performance (FPS, MS).
-- **OOP Architecture**: Code is structured modularly with a main `App` class for lifecycle/rendering and a `Resources` singleton for asynchronous asset loading using `Promise.all`.
+I refactored the app to follow the same modular pattern:
 
-## 🛠️ Stack & Versions
+- `src/App/index.js`: app bootstrap, renderer setup, global events, loop.
+- `src/App/store/index.js`: shared runtime state (`gl`, `scene`, `camera`, `size`, `uniforms`, helpers).
+- `src/App/Time/index.js`: centralized delta/elapsed update.
+- `src/App/Mouse/index.js`: static/smoothed normalized mouse values.
+- `src/App/Camera/index.js`: camera class with `resize()` helper.
+- `src/App/Postprocessing/index.js`: composer + passes wrapper.
+- `src/App/Stage/index.js`: scene content (model, shader mesh, lights, interactions).
+- `src/App/Stage/shaders/energy/vertex.js` and `src/App/Stage/shaders/energy/frag.js`: separated GLSL modules (template-style shader split).
+- `src/App/Resources/index.js`: asset map + async loader pipeline.
 
-- **Vite**: `^8.0.10`
-- **Three.js**: `^0.184.0`
-- **GSAP**: `^3.15.0`
-- **lil-gui**: `^0.21.0`
-- **stats.js**: `^0.17.0`
+Minor convention alignment:
 
-## 🚀 Installation & Setup
+- `store.resouces` key is present (same typo as template for compatibility), and `store.resources` is also kept as alias.
+- `App` now exposes template-like proxy methods `onMouseMove(v)` and `onWheel(state)`.
 
-1. **Clone the repository** (or navigate to the project directory):
-   ```bash
-   cd weekly01
-   ```
+## What I implemented
 
-2. **Install dependencies**:
-   ```bash
-   npm install
-   ```
+- HDRI-based environment lighting (`royal_esplanade_1k.hdr`) plus explicit direct lights.
+- One real shadow-casting light (`DirectionalLight`) with meshes configured for shadowing.
+- Multiple interactions:
+  - Button click triggers robot animation + scene mode switch.
+  - Raycast click on the floor ring toggles a cinematic focus mode (camera + light + bloom animated with GSAP).
+  - Mouse move drives subtle parallax and key-light movement.
+  - Mouse wheel adjusts bloom intensity in a clamped range.
+- One custom `ShaderMaterial` (animated energy sphere around the robot) with custom vertex displacement and fresnel/scanline logic.
+- Coherent post-processing (`UnrealBloomPass`) to support emissive ring/shader glow style.
 
-3. **Start the development server**:
-   ```bash
-   npm run dev
-   ```
-   *The application will be served locally, typically at `http://localhost:5173/`.*
+## Lighting choice: HDRI + lights (and why)
 
-4. **Build for production** (optional):
-   ```bash
-   npm run build
-   ```
+I kept the HDRI because it gives quick, physically plausible reflections and broad ambient detail on metallic surfaces. Using only manual lights would need more setup for the same "studio" feel.
 
-## 🎮 Usage
-- **Orbit Controls**: Click and drag to rotate the camera around the robot. Scroll to zoom.
-- **Mouse Move**: Move your cursor around to see the directional light follow the mouse position.
-- **GUI Controls**: Use the control panel on the top right to change the glow effect, toggle lighting/grid helpers, or change the ring color.
-- **Play Animation Button**: Click the button in the UI overlay to play a random robot animation and toggle the scene theme (Light/Dark mode) smoothly.
+I still added direct lights because HDRI alone does not give controlled hero shadows and dramatic key/fill shaping.
+
+- `HDRI` role: believable global reflections + ambient mood.
+- `DirectionalLight` role: strong readable shadow and art-directed directionality.
+- `AmbientLight` role: lift very dark areas slightly to avoid crushed blacks.
+
+## Filesize decisions
+
+- Current HDRI is `royal_esplanade_1k.hdr` (~1.6 MB in `public/`), which is a practical balance:
+  - 2k/4k would look slightly sharper in reflections but cost more bandwidth and memory.
+  - 1k is enough for this scene scale and camera distance.
+- Shadow map set to `1024` instead of `2048` to reduce GPU cost while keeping acceptable softness.
+- DPR is clamped to `[1, 2]` for predictable performance on high-density screens.
+
+## Color management and render correctness
+
+- Renderer output color space set to `SRGBColorSpace`.
+- Tone mapping set to `ACESFilmicToneMapping` with adjustable exposure.
+- Proper resize handling updates renderer/composer/camera.
+- Antialiasing enabled.
+- Post-processing is used intentionally (bloom for emissive objects), not random.
+- Shader mesh uses `DoubleSide` because the shell is semi-transparent and should read from all angles.
+
+## Shadows
+
+Shadows are enabled and intentionally used:
+
+- Light: `DirectionalLight.castShadow = true`.
+- Meshes: robot + ring + ground are marked with `castShadow` / `receiveShadow` where relevant.
+- Ground receives shadow to anchor the subject and improve depth perception.
+
+## Notes about simplicity
+
+I kept the scene intentionally small and readable:
+
+- one hero model,
+- one custom shader effect,
+- one coherent post-effect,
+- and a few interactions that clearly demonstrate event handling + GSAP animation.
+
+This keeps the project easy to understand while still covering many assignment concepts.

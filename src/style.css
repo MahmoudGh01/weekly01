@@ -1,7 +1,7 @@
 body {
   margin: 0;
   overflow: hidden;
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family: "Space Grotesk", "Segoe UI", sans-serif;
 }
 
 #app {
@@ -22,41 +22,68 @@ body {
   left: 20px;
   color: white;
   pointer-events: none;
-  background: rgba(0, 0, 0, 0.5);
+  background: linear-gradient(145deg, rgba(7, 18, 39, 0.85), rgba(8, 8, 17, 0.72));
   padding: 20px;
-  border-radius: 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(130, 178, 255, 0.3);
   backdrop-filter: blur(5px);
+  max-width: 400px;
 }
 
 #ui h1 {
   margin: 0 0 10px 0;
   font-size: 24px;
+  letter-spacing: 0.04em;
 }
 
 #ui p {
   margin: 0 0 15px 0;
   font-size: 14px;
-  opacity: 0.8;
+  opacity: 0.88;
+  line-height: 1.45;
 }
 
 #cta-button {
   pointer-events: auto;
-  background: #ff4081;
+  background: linear-gradient(120deg, #3f8cff, #1fc9cf);
   color: white;
   border: none;
   padding: 10px 20px;
-  font-size: 16px;
-  border-radius: 4px;
+  font-size: 15px;
+  border-radius: 8px;
   cursor: pointer;
-  transition: background 0.3s;
+  transition: filter 0.3s;
+  font-weight: 700;
 }
 
 #cta-button:hover {
-  background: #f50057;
+  filter: brightness(1.1);
 }
 
 .lil-gui {
   position: absolute;
   top: 20px;
   right: 20px;
+}
+
+@media (max-width: 700px) {
+  #ui {
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    max-width: none;
+    padding: 14px;
+  }
+
+  #ui h1 {
+    font-size: 20px;
+  }
+
+  #ui p {
+    font-size: 13px;
+  }
+
+  #cta-button {
+    width: 100%;
+  }
 }
