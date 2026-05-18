@@ -16,7 +16,7 @@ void main() {
   // Y-based wave motion over time.
   float wave = sin(position.y * 5.0 + uTime * 1.8) * 0.045;
   // Cross-axis ripple motion over time.
-  float ripple = sin((position.x + position.z) * 5.0 - uTime * 2.1) * 0.028;
+  float ripple = sin((position.x + position.z) * 1.0 - uTime * 2.1) * 0.028;
   // User interaction pulse boost.
   float pulse = uPulse * 2.0;
 
